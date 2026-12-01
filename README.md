@@ -16,7 +16,7 @@ MediaPipe's current Linux ARM64 wheel requires 64-bit ARM Linux. Check that `una
 On the Pi, clone this repository into your home folder, then run the one-step setup script:
 
 ```bash
-git clone <REPOSITORY_URL> ~/RaspberryPiRoomVideo
+git clone https://github.com/MANIDEEP-714134/tv-controller.git ~/RaspberryPiRoomVideo
 cd ~/RaspberryPiRoomVideo
 chmod +x setup_pi.sh run_demo.sh
 ./setup_pi.sh
