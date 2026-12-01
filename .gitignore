@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 *.mp4
+!demo.mp4
 *.mkv
 *.avi
 *.mov

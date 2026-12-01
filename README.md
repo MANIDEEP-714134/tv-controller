@@ -7,7 +7,7 @@ This program plays a local video on the Pi display and composites a black dimmin
 - Raspberry Pi 3 with 64-bit Raspberry Pi OS desktop.
 - 3.5-inch display configured as the Pi desktop display.
 - USB webcam aimed at the audience.
-- A local video file, such as `~/demo.mp4`.
+- A video clip. The repository includes `demo.mp4` for a first run; you can also supply your own local clip.
 
 MediaPipe's current Linux ARM64 wheel requires 64-bit ARM Linux. Check that `uname -m` prints `aarch64`; a 32-bit `armv7l` OS is not supported by the included pip installation path. See [MediaPipe releases on PyPI](https://pypi.org/project/mediapipe/).
 
@@ -33,12 +33,14 @@ ls -l models/face_landmarker/face_landmarker.task
 
 ## Run
 
-Copy a clip to the Pi (for example `~/demo.mp4`), then run from the graphical desktop:
+Run the included sample from the graphical desktop:
 
 ```bash
 cd ~/RaspberryPiRoomVideo
-./run_demo.sh ~/demo.mp4 --camera 0 --loop
+./run_demo.sh
 ```
+
+To use another clip, pass its path and options, for example `./run_demo.sh ~/my-video.mp4 --camera 0 --loop`.
 
 The display opens fullscreen by default. Press **Q** or **Esc** in the video window to quit; press **Space** to pause or resume. Console logs show room brightness, person and face counts, presence, sleep status, and displayed video brightness.
 
