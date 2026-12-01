@@ -1,0 +1,270 @@
+"""Play a video with a room-controlled black dimming layer."""
+from __future__ import annotations
+
+import argparse
+from collections import deque
+from pathlib import Path
+import sys
+import time
+
+import cv2
+import mediapipe as mp
+from mediapipe.tasks import python as mp_python
+from mediapipe.tasks.python import vision as mp_vision
+
+
+PROJECT_DIR = Path(__file__).resolve().parent
+MODEL_DIR = PROJECT_DIR / "models"
+PERSON_MODEL_DIR = MODEL_DIR / "person_detection_mediapipe"
+PERSON_MODEL_PATH = PERSON_MODEL_DIR / "person_detection_mediapipe_2023mar.onnx"
+FACE_MODEL_PATH = MODEL_DIR / "face_landmarker" / "face_landmarker.task"
+sys.path.insert(0, str(PERSON_MODEL_DIR))
+from mp_persondet import MPPersonDet
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("video", type=Path, help="video clip to play")
+    parser.add_argument("--camera", type=int, default=0, help="USB room-monitor camera index")
+    parser.add_argument("--loop", action="store_true", help="loop the clip")
+    parser.add_argument("--min-brightness", type=float, default=0.25,
+                        help="minimum video brightness while audience is present")
+    parser.add_argument("--sleep-seconds", type=float, default=60.0,
+                        help="all visible faces' eyes closed for this long dims to black")
+    parser.add_argument("--absence-seconds", type=float, default=60.0,
+                        help="no confirmed person for this long dims to black")
+    parser.add_argument("--person-threshold", type=float, default=0.5)
+    parser.add_argument("--presence-confirmations", type=int, default=3)
+    parser.add_argument("--presence-window-seconds", type=float, default=2.0)
+    parser.add_argument("--log-interval", type=float, default=1.0,
+                        help="seconds between console status logs")
+    parser.add_argument(
+        "--exposure", type=float, default=None,
+        help="manual webcam exposure value (camera-specific)",
+    )
+    parser.add_argument("--windowed", action="store_true",
+                        help="use a normal window instead of fullscreen")
+    parser.add_argument("--sensor-max-width", type=int, default=320,
+                        help="camera analysis width; keep small for Raspberry Pi 3")
+    return parser.parse_args()
+
+
+def room_brightness(frame: object) -> float:
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    return float(gray.mean() * 100.0 / 255.0)
+
+
+def main() -> int:
+    args = arguments()
+    if args.log_interval <= 0:
+        raise SystemExit("--log-interval must be greater than zero")
+    if not args.video.is_file():
+        raise SystemExit(f"Video file not found: {args.video}")
+    if not 0.0 <= args.min_brightness <= 1.0:
+        raise SystemExit("--min-brightness must be between 0 and 1")
+    if args.sleep_seconds <= 0 or args.absence_seconds <= 0:
+        raise SystemExit("Sleep and absence durations must be positive")
+    for model_path in (PERSON_MODEL_PATH, FACE_MODEL_PATH):
+        if not model_path.is_file():
+            raise SystemExit(f"Required model is missing: {model_path}")
+
+    camera = cv2.VideoCapture(args.camera, cv2.CAP_V4L2)
+    if not camera.isOpened():
+        raise SystemExit(f"Could not open webcam {args.camera}; try --camera 1")
+    camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+    camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    for _ in range(4):
+        camera.read()
+
+    # Request manual exposure so the camera does not automatically brighten or
+    # darken its image as the room/display changes. V4L2 uses 1 for manual mode.
+    exposure_mode_set = camera.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1.0)
+    exposure_value_set = None
+    if args.exposure is not None:
+        exposure_value_set = camera.set(cv2.CAP_PROP_EXPOSURE, args.exposure)
+    print(
+        "Camera auto-exposure disable request: "
+        f"{'accepted' if exposure_mode_set else 'not confirmed'}"
+        + (
+            f"; manual exposure value {'accepted' if exposure_value_set else 'not confirmed'} "
+            f"({args.exposure:g})"
+            if args.exposure is not None else ""
+        ),
+        flush=True,
+    )
+
+    video = cv2.VideoCapture(str(args.video))
+    if not video.isOpened():
+        camera.release()
+        raise SystemExit(f"Could not open video: {args.video}")
+
+    detector = MPPersonDet(
+        modelPath=str(PERSON_MODEL_PATH),
+        scoreThreshold=args.person_threshold,
+        topK=20,
+    )
+    options = mp_vision.FaceLandmarkerOptions(
+        base_options=mp_python.BaseOptions(model_asset_path=str(FACE_MODEL_PATH)),
+        running_mode=mp_vision.RunningMode.VIDEO,
+        num_faces=5,
+        output_face_blendshapes=True,
+    )
+    landmarker = mp_vision.FaceLandmarker.create_from_options(options)
+
+    hits = deque()
+    absence_started = time.monotonic()
+    all_closed_since = None
+    smooth_room_brightness = None
+    shown_brightness = 0.0
+    last_timestamp_ms = 0
+    paused = False
+    last_log = 0.0
+    print("Demo running. Space: pause/resume video. Q or Esc: quit.", flush=True)
+    window_name = "Room Brightness Video Demo"
+    cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+    if not args.windowed:
+        cv2.setWindowProperty(
+            window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN
+        )
+
+    try:
+        while True:
+            if not paused:
+                ok, video_frame = video.read()
+                if not ok and args.loop:
+                    video.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    ok, video_frame = video.read()
+                if not ok:
+                    break
+
+            camera_ok, camera_frame = camera.read()
+            if camera_ok:
+                now = time.monotonic()
+                score = room_brightness(camera_frame)
+                smooth_room_brightness = (
+                    score if smooth_room_brightness is None
+                    else 0.2 * score + 0.8 * smooth_room_brightness
+                )
+
+                height, width = camera_frame.shape[:2]
+                scale = min(1.0, args.sensor_max_width / width)
+                sensor = cv2.resize(
+                    camera_frame, (int(width * scale), int(height * scale))
+                )
+                people = [
+                    d for d in detector.infer(sensor)
+                    if float(d[-1]) >= args.person_threshold
+                ]
+
+                rgb = cv2.cvtColor(sensor, cv2.COLOR_BGR2RGB)
+                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+                timestamp_ms = max(int(now * 1000), last_timestamp_ms + 1)
+                last_timestamp_ms = timestamp_ms
+                face_result = landmarker.detect_for_video(mp_image, timestamp_ms)
+                landmarks = face_result.face_landmarks or []
+                blendshapes = face_result.face_blendshapes or []
+                eye_states = []
+                for index, categories in enumerate(blendshapes):
+                    values = {c.category_name: c.score for c in categories}
+                    eye_states.append(
+                        values.get("eyeBlinkLeft", 0.0) >= 0.65
+                        and values.get("eyeBlinkRight", 0.0) >= 0.65
+                    )
+
+                detected = bool(people) or bool(landmarks)
+                if detected:
+                    hits.append(now)
+                while hits and now - hits[0] > args.presence_window_seconds:
+                    hits.popleft()
+                present = len(hits) >= args.presence_confirmations
+                if present:
+                    absence_started = None
+                elif absence_started is None:
+                    absence_started = now
+
+                eyes_closed = bool(eye_states) and len(eye_states) == len(landmarks) and all(eye_states)
+                if eyes_closed:
+                    if all_closed_since is None:
+                        all_closed_since = now
+                else:
+                    all_closed_since = None
+                asleep = (
+                    all_closed_since is not None
+                    and now - all_closed_since >= args.sleep_seconds
+                )
+                absent = (
+                    absence_started is not None
+                    and now - absence_started >= args.absence_seconds
+                )
+
+                if asleep or absent:
+                    target_brightness = 0.0
+                    mode = "SLEEP: DIM TO BLACK" if asleep else "ABSENT: DIM TO BLACK"
+                elif present:
+                    target_brightness = args.min_brightness + (
+                        smooth_room_brightness / 100.0
+                    ) * (1.0 - args.min_brightness)
+                    mode = "PRESENT: ROOM-BASED BRIGHTNESS"
+                else:
+                    target_brightness = shown_brightness
+                    mode = "WAITING FOR PRESENCE"
+
+                # Ease brightness changes so the video does not jump abruptly.
+                shown_brightness += 0.12 * (target_brightness - shown_brightness)
+
+                if now - last_log >= args.log_interval:
+                    if asleep:
+                        sleep_status = "sleep detected"
+                    elif all_closed_since is not None:
+                        sleep_status = (
+                            f"eyes closed {now - all_closed_since:.0f}/"
+                            f"{args.sleep_seconds:.0f}s"
+                        )
+                    else:
+                        sleep_status = "awake/not confirmed"
+                    absence_status = (
+                        "present" if present else
+                        f"absent {now - absence_started:.0f}/"
+                        f"{args.absence_seconds:.0f}s"
+                    )
+                    print(
+                        f"Room={smooth_room_brightness:.1f}/100 | "
+                        f"People={len(people)} | Faces={len(landmarks)} | "
+                        f"Presence={absence_status} | Sleep={sleep_status} | "
+                        f"Mode={mode} | Video={shown_brightness * 100:.0f}%",
+                        flush=True,
+                    )
+                    last_log = now
+            else:
+                mode = "CAMERA UNAVAILABLE"
+                smooth_room_brightness = smooth_room_brightness or 0.0
+
+            # Composite the dimming layer directly onto the clip frames.
+            output = cv2.convertScaleAbs(video_frame, alpha=shown_brightness, beta=0)
+            room_score = smooth_room_brightness or 0.0
+            font_scale = max(0.35, min(0.65, output.shape[1] / 800.0))
+            cv2.rectangle(output, (0, 0), (output.shape[1], 62), (0, 0, 0), -1)
+            cv2.putText(output, mode, (10, 23), cv2.FONT_HERSHEY_SIMPLEX,
+                        font_scale, (255, 255, 255), 1, cv2.LINE_AA)
+            cv2.putText(output,
+                        f"Room light {room_score:.0f}/100   Video brightness {shown_brightness * 100:.0f}%",
+                        (10, 48), cv2.FONT_HERSHEY_SIMPLEX, font_scale * 0.82,
+                        (255, 255, 255), 1, cv2.LINE_AA)
+            cv2.imshow(window_name, output)
+
+            key = cv2.waitKey(1 if not paused else 30) & 0xFF
+            if key in (ord("q"), 27):
+                break
+            if key == ord(" "):
+                paused = not paused
+    finally:
+        landmarker.close()
+        camera.release()
+        video.release()
+        cv2.destroyAllWindows()
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
