@@ -110,7 +110,9 @@ def main() -> int:
     absence_started = time.monotonic()
     all_closed_since = None
     smooth_room_brightness = None
-    shown_brightness = 0.0
+    # Keep the clip visible during startup/presence confirmation. Once the
+    # camera confirms presence, switch to the room-based brightness target.
+    shown_brightness = 1.0
     paused = False
     last_log = 0.0
     print("Demo running. Space: pause/resume video. Q or Esc: quit.", flush=True)
