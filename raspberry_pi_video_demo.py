@@ -8,6 +8,7 @@ import sys
 import time
 
 import cv2
+import numpy as np
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -44,6 +45,10 @@ def arguments():
                         help="use a normal window instead of fullscreen")
     parser.add_argument("--sensor-max-width", type=int, default=320,
                         help="camera analysis width; keep small for Raspberry Pi 3")
+    parser.add_argument("--display-width", type=int, default=320,
+                        help="fullscreen canvas width for the 3.5-inch display")
+    parser.add_argument("--display-height", type=int, default=480,
+                        help="fullscreen canvas height for the 3.5-inch display")
     return parser.parse_args()
 
 
@@ -60,6 +65,8 @@ def main() -> int:
         raise SystemExit(f"Video file not found: {args.video}")
     if not 0.0 <= args.min_brightness <= 1.0:
         raise SystemExit("--min-brightness must be between 0 and 1")
+    if args.display_width < 160 or args.display_height < 160:
+        raise SystemExit("Display width and height must each be at least 160 pixels")
     if args.sleep_seconds <= 0 or args.absence_seconds <= 0:
         raise SystemExit("Sleep and absence durations must be positive")
     for model_path in (PERSON_MODEL_PATH, FACE_CASCADE_PATH, EYE_CASCADE_PATH):
@@ -115,6 +122,10 @@ def main() -> int:
     shown_brightness = 1.0
     paused = False
     last_log = 0.0
+    hud_people = 0
+    hud_faces = 0
+    hud_presence = "WAITING"
+    hud_sleep = "OPEN / UNKNOWN"
     print("Demo running. Space: pause/resume video. Q or Esc: quit.", flush=True)
     window_name = "Room Brightness Video Demo"
     cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
@@ -193,6 +204,15 @@ def main() -> int:
                     all_closed_since is not None
                     and now - all_closed_since >= args.sleep_seconds
                 )
+                hud_people = len(people)
+                hud_faces = len(faces)
+                hud_presence = "YES" if present else "WAIT"
+                if asleep:
+                    hud_sleep = "SLEEP ESTIMATE"
+                elif all_closed_since is not None:
+                    hud_sleep = f"EYES NOT SEEN {now - all_closed_since:.0f}s"
+                else:
+                    hud_sleep = "OPEN / UNKNOWN"
                 absent = (
                     absence_started is not None
                     and now - absence_started >= args.absence_seconds
@@ -239,18 +259,71 @@ def main() -> int:
             else:
                 mode = "CAMERA UNAVAILABLE"
                 smooth_room_brightness = smooth_room_brightness or 0.0
+                hud_presence = "CAMERA ERROR"
+                hud_sleep = "UNAVAILABLE"
 
-            # Composite the dimming layer directly onto the clip frames.
-            output = cv2.convertScaleAbs(video_frame, alpha=shown_brightness, beta=0)
+            # Fit the clip into a canvas matching the Pi's portrait display.
+            # Keeping the HUD on this canvas places it in the screen corner,
+            # even when the video itself is letterboxed.
+            canvas = np.zeros(
+                (args.display_height, args.display_width, 3), dtype=np.uint8
+            )
+            video_height, video_width = video_frame.shape[:2]
+            fit_scale = min(
+                args.display_width / video_width,
+                args.display_height / video_height,
+            )
+            fitted_width = max(1, int(video_width * fit_scale))
+            fitted_height = max(1, int(video_height * fit_scale))
+            fitted_video = cv2.resize(
+                video_frame, (fitted_width, fitted_height),
+                interpolation=cv2.INTER_AREA if fit_scale < 1 else cv2.INTER_LINEAR,
+            )
+            fitted_video = cv2.convertScaleAbs(
+                fitted_video, alpha=shown_brightness, beta=0
+            )
+            offset_x = (args.display_width - fitted_width) // 2
+            offset_y = (args.display_height - fitted_height) // 2
+            canvas[
+                offset_y:offset_y + fitted_height,
+                offset_x:offset_x + fitted_width,
+            ] = fitted_video
+
             room_score = smooth_room_brightness or 0.0
-            font_scale = max(0.35, min(0.65, output.shape[1] / 800.0))
-            cv2.rectangle(output, (0, 0), (output.shape[1], 62), (0, 0, 0), -1)
-            cv2.putText(output, mode, (10, 23), cv2.FONT_HERSHEY_SIMPLEX,
-                        font_scale, (255, 255, 255), 1, cv2.LINE_AA)
-            cv2.putText(output,
-                        f"Room light {room_score:.0f}/100   Video brightness {shown_brightness * 100:.0f}%",
-                        (10, 48), cv2.FONT_HERSHEY_SIMPLEX, font_scale * 0.82,
-                        (255, 255, 255), 1, cv2.LINE_AA)
+            font_scale = max(0.55, min(0.85, args.display_width / 400.0))
+            line_gap = max(28, int(font_scale * 39))
+            hud_lines = [
+                f"ROOM: {room_score:.0f}%",
+                f"PRESENCE: {hud_presence}",
+                f"PEOPLE: {hud_people}  FACES: {hud_faces}",
+                f"VIDEO: {shown_brightness * 100:.0f}%",
+                f"SLEEP: {hud_sleep}",
+            ]
+            panel_height = 12 + line_gap * len(hud_lines)
+            cv2.rectangle(
+                canvas, (0, 0), (args.display_width, panel_height), (0, 0, 0), -1
+            )
+            for line_index, line in enumerate(hud_lines):
+                text_scale = font_scale
+                (text_width, _), _ = cv2.getTextSize(
+                    line, cv2.FONT_HERSHEY_SIMPLEX, text_scale, 2
+                )
+                while text_width > args.display_width - 16 and text_scale > 0.4:
+                    text_scale -= 0.05
+                    (text_width, _), _ = cv2.getTextSize(
+                        line, cv2.FONT_HERSHEY_SIMPLEX, text_scale, 2
+                    )
+                cv2.putText(
+                    canvas,
+                    line,
+                    (8, 8 + line_gap * (line_index + 1) - 5),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    text_scale,
+                    (255, 255, 255),
+                    2,
+                    cv2.LINE_AA,
+                )
+            output = canvas
             cv2.imshow(window_name, output)
 
             key = cv2.waitKey(1 if not paused else 30) & 0xFF

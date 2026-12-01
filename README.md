@@ -43,7 +43,7 @@ cd ~/RaspberryPiRoomVideo
 
 To use another clip, pass its path and options, for example `./run_demo.sh ~/my-video.mp4 --camera 0 --loop`.
 
-The display opens fullscreen by default. Press **Q** or **Esc** in the video window to quit; press **Space** to pause or resume. Console logs show room brightness, person and face counts, presence, sleep status, and displayed video brightness.
+The display opens fullscreen on a 320×480 portrait canvas by default, with a large status readout in the top-left corner. Change the canvas with `--display-width` and `--display-height` if the panel is rotated differently. Press **Q** or **Esc** in the video window to quit; press **Space** to pause or resume. Console logs show room brightness, person and face counts, presence, sleep status, and displayed video brightness.
 
 For a short demonstration run, use shorter timers:
 
