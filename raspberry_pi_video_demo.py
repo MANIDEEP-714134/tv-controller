@@ -8,16 +8,14 @@ import sys
 import time
 
 import cv2
-import mediapipe as mp
-from mediapipe.tasks import python as mp_python
-from mediapipe.tasks.python import vision as mp_vision
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
 MODEL_DIR = PROJECT_DIR / "models"
 PERSON_MODEL_DIR = MODEL_DIR / "person_detection_mediapipe"
 PERSON_MODEL_PATH = PERSON_MODEL_DIR / "person_detection_mediapipe_2023mar.onnx"
-FACE_MODEL_PATH = MODEL_DIR / "face_landmarker" / "face_landmarker.task"
+FACE_CASCADE_PATH = MODEL_DIR / "haarcascades" / "haarcascade_frontalface_default.xml"
+EYE_CASCADE_PATH = MODEL_DIR / "haarcascades" / "haarcascade_eye_tree_eyeglasses.xml"
 sys.path.insert(0, str(PERSON_MODEL_DIR))
 from mp_persondet import MPPersonDet
 
@@ -64,7 +62,7 @@ def main() -> int:
         raise SystemExit("--min-brightness must be between 0 and 1")
     if args.sleep_seconds <= 0 or args.absence_seconds <= 0:
         raise SystemExit("Sleep and absence durations must be positive")
-    for model_path in (PERSON_MODEL_PATH, FACE_MODEL_PATH):
+    for model_path in (PERSON_MODEL_PATH, FACE_CASCADE_PATH, EYE_CASCADE_PATH):
         if not model_path.is_file():
             raise SystemExit(f"Required model is missing: {model_path}")
 
@@ -103,20 +101,16 @@ def main() -> int:
         scoreThreshold=args.person_threshold,
         topK=20,
     )
-    options = mp_vision.FaceLandmarkerOptions(
-        base_options=mp_python.BaseOptions(model_asset_path=str(FACE_MODEL_PATH)),
-        running_mode=mp_vision.RunningMode.VIDEO,
-        num_faces=5,
-        output_face_blendshapes=True,
-    )
-    landmarker = mp_vision.FaceLandmarker.create_from_options(options)
+    face_cascade = cv2.CascadeClassifier(str(FACE_CASCADE_PATH))
+    eye_cascade = cv2.CascadeClassifier(str(EYE_CASCADE_PATH))
+    if face_cascade.empty() or eye_cascade.empty():
+        raise SystemExit("Could not load the included OpenCV face/eye cascades")
 
     hits = deque()
     absence_started = time.monotonic()
     all_closed_since = None
     smooth_room_brightness = None
     shown_brightness = 0.0
-    last_timestamp_ms = 0
     paused = False
     last_log = 0.0
     print("Demo running. Space: pause/resume video. Q or Esc: quit.", flush=True)
@@ -156,22 +150,27 @@ def main() -> int:
                     if float(d[-1]) >= args.person_threshold
                 ]
 
-                rgb = cv2.cvtColor(sensor, cv2.COLOR_BGR2RGB)
-                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-                timestamp_ms = max(int(now * 1000), last_timestamp_ms + 1)
-                last_timestamp_ms = timestamp_ms
-                face_result = landmarker.detect_for_video(mp_image, timestamp_ms)
-                landmarks = face_result.face_landmarks or []
-                blendshapes = face_result.face_blendshapes or []
-                eye_states = []
-                for index, categories in enumerate(blendshapes):
-                    values = {c.category_name: c.score for c in categories}
-                    eye_states.append(
-                        values.get("eyeBlinkLeft", 0.0) >= 0.65
-                        and values.get("eyeBlinkRight", 0.0) >= 0.65
+                gray = cv2.cvtColor(sensor, cv2.COLOR_BGR2GRAY)
+                faces = face_cascade.detectMultiScale(
+                    gray, scaleFactor=1.15, minNeighbors=5, minSize=(24, 24)
+                )
+                eyes_closed_flags = []
+                for x, y, face_width, face_height in faces:
+                    eye_region = gray[
+                        y:y + int(face_height * 0.65), x:x + face_width
+                    ]
+                    open_eyes = eye_cascade.detectMultiScale(
+                        eye_region,
+                        scaleFactor=1.1,
+                        minNeighbors=4,
+                        minSize=(max(6, face_width // 12), max(6, face_width // 12)),
                     )
+                    # With a frontal face visible, no detected open eyes is a
+                    # rough closed-eye estimate; Haar cascades are less precise
+                    # than the MediaPipe landmark model.
+                    eyes_closed_flags.append(len(open_eyes) == 0)
 
-                detected = bool(people) or bool(landmarks)
+                detected = bool(people) or len(faces) > 0
                 if detected:
                     hits.append(now)
                 while hits and now - hits[0] > args.presence_window_seconds:
@@ -182,7 +181,7 @@ def main() -> int:
                 elif absence_started is None:
                     absence_started = now
 
-                eyes_closed = bool(eye_states) and len(eye_states) == len(landmarks) and all(eye_states)
+                eyes_closed = bool(eyes_closed_flags) and all(eyes_closed_flags)
                 if eyes_closed:
                     if all_closed_since is None:
                         all_closed_since = now
@@ -214,10 +213,10 @@ def main() -> int:
 
                 if now - last_log >= args.log_interval:
                     if asleep:
-                        sleep_status = "sleep detected"
+                        sleep_status = "sleep estimate reached"
                     elif all_closed_since is not None:
                         sleep_status = (
-                            f"eyes closed {now - all_closed_since:.0f}/"
+                            f"eyes not visible {now - all_closed_since:.0f}/"
                             f"{args.sleep_seconds:.0f}s"
                         )
                     else:
@@ -229,7 +228,7 @@ def main() -> int:
                     )
                     print(
                         f"Room={smooth_room_brightness:.1f}/100 | "
-                        f"People={len(people)} | Faces={len(landmarks)} | "
+                        f"People={len(people)} | Faces={len(faces)} | "
                         f"Presence={absence_status} | Sleep={sleep_status} | "
                         f"Mode={mode} | Video={shown_brightness * 100:.0f}%",
                         flush=True,
@@ -258,7 +257,6 @@ def main() -> int:
             if key == ord(" "):
                 paused = not paused
     finally:
-        landmarker.close()
         camera.release()
         video.release()
         cv2.destroyAllWindows()
