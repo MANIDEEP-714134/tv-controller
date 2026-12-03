@@ -22,6 +22,7 @@ EYE_CASCADE_PATH = MODEL_DIR / "haarcascades" / "haarcascade_eye_tree_eyeglasses
 sys.path.insert(0, str(PERSON_MODEL_DIR))
 from mp_persondet import MPPersonDet
 from camera_web_preview import CameraWebPreview
+from firebase_tv_control import FirebaseTvControl
 
 
 def arguments():
@@ -59,6 +60,9 @@ def arguments():
                         help="address for the camera preview web server")
     parser.add_argument("--web-port", type=int, default=8000,
                         help="port for the camera preview web server")
+    parser.add_argument("--firebase-config", type=Path,
+                        default=PROJECT_DIR / "firebase_config.json",
+                        help="local Firebase config JSON (kept out of Git)")
     return parser.parse_args()
 
 
@@ -141,6 +145,18 @@ def main() -> int:
 
     web_preview = CameraWebPreview(args.web_host, args.web_port)
     print(f"Camera preview webpage: {web_preview.start()}", flush=True)
+    firebase_control = None
+    if args.firebase_config.is_file():
+        try:
+            firebase_control = FirebaseTvControl(args.firebase_config)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise SystemExit(f"Firebase config error: {exc}")
+        print(f"Firebase TV control enabled from {args.firebase_config}", flush=True)
+    else:
+        print(
+            f"Firebase TV control disabled; config not found: {args.firebase_config}",
+            flush=True,
+        )
     detected_width, detected_height = detect_display_size()
     display_width = args.display_width or detected_width
     display_height = args.display_height or detected_height
@@ -167,9 +183,15 @@ def main() -> int:
             window_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN
         )
 
+    video_frame = None
     try:
+        if firebase_control is not None:
+            firebase_control.start()
         while True:
-            if not paused:
+            firebase_power = (
+                firebase_control.power if firebase_control is not None else True
+            )
+            if not paused and (firebase_power or video_frame is None):
                 ok, video_frame = video.read()
                 if not ok and args.loop:
                     video.set(cv2.CAP_PROP_POS_FRAMES, 0)
@@ -270,6 +292,7 @@ def main() -> int:
                     hud_sleep = "OPEN / UNKNOWN"
                 web_preview.update(camera_preview, {
                     "camera": "online",
+                    "tv_power": firebase_power,
                     "people": len(people),
                     "faces": len(faces),
                     "presence": hud_presence,
@@ -281,7 +304,16 @@ def main() -> int:
                     and now - absence_started >= args.absence_seconds
                 )
 
-                if asleep or absent:
+                if firebase_control is not None and firebase_power:
+                    target_brightness = max(
+                        args.min_brightness,
+                        min(1.0, smooth_room_brightness / 100.0),
+                    )
+                    mode = "FIREBASE: TV ON"
+                elif firebase_control is not None:
+                    target_brightness = 0.0
+                    mode = "FIREBASE: TV OFF"
+                elif asleep or absent:
                     target_brightness = 0.0
                     mode = "SLEEP: DIM TO BLACK" if asleep else "ABSENT: DIM TO BLACK"
                 elif present:
@@ -327,9 +359,7 @@ def main() -> int:
                 hud_presence = "CAMERA ERROR"
                 hud_sleep = "UNAVAILABLE"
 
-            # Fit the clip into a canvas matching the Pi's portrait display.
-            # Keeping the HUD on this canvas places it in the screen corner,
-            # even when the video itself is letterboxed.
+            # Fit the clip to the active display canvas.
             canvas = np.zeros((display_height, display_width, 3), dtype=np.uint8)
             video_height, video_width = video_frame.shape[:2]
             if args.video_fit == "stretch":
@@ -375,7 +405,7 @@ def main() -> int:
                     offset_x:offset_x + fitted_width,
                 ] = fitted_video
 
-            output = canvas
+            output = canvas if firebase_power else np.zeros_like(canvas)
             cv2.imshow(window_name, output)
 
             key = cv2.waitKey(1 if not paused else 30) & 0xFF
@@ -388,6 +418,8 @@ def main() -> int:
         video.release()
         cv2.destroyAllWindows()
         web_preview.close()
+        if firebase_control is not None:
+            firebase_control.close()
 
     return 0
 

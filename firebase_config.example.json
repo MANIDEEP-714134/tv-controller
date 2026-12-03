@@ -1,0 +1,5 @@
+{
+  "database_url": "https://YOUR-DATABASE-URL",
+  "auth_token": "",
+  "poll_seconds": 5
+}

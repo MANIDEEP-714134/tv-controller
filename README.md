@@ -34,6 +34,30 @@ ls -l models/haarcascades/haarcascade_eye_tree_eyeglasses.xml
 
 ## Run
 
+### Firebase TV control
+
+The app can read `tvControl/power` and `schedule` from Firebase Realtime Database. Copy the example config and put the exact database URL from the Firebase console in the local config file:
+
+```bash
+cd ~/RaspberryPiRoomVideo
+cp firebase_config.example.json firebase_config.json
+nano firebase_config.json
+```
+
+Example config:
+
+```json
+{
+  "database_url": "https://YOUR-PROJECT-default-rtdb.firebaseio.com",
+  "auth_token": "",
+  "poll_seconds": 5
+}
+```
+
+Use the database URL shown in your Firebase Realtime Database console; regional databases may have a different hostname. `auth_token` can stay empty only if the database rules allow reads at `tvControl` and `schedule`. Otherwise, put an authorized Firebase ID token there. Keep `firebase_config.json` private; it is ignored by Git. The Pi polls the values every 5 seconds. `tvControl/power` turns the video display on or off; scheduled `on`/`off` entries use the Pi's local time and repeat daily. When a valid schedule exists, its most recent scheduled action determines power; without one, `tvControl/power` is used. Firebase ON overrides the camera's absence/sleep cutoff while room brightness still adjusts the video. OFF pauses the clip and shows a black screen; it does not electrically power down the display panel.
+
+If Firebase returns `Permission denied`, the database rules/token do not permit a read. Do not put a service-account private key or database secret in this file or in Git.
+
 Run the included sample from the graphical desktop:
 
 ```bash
@@ -55,9 +79,8 @@ Use `--camera 1` if the webcam is camera index 1. Add `--windowed` to avoid full
 
 ## Behavior
 
-- Confirmed audience presence maps measured room brightness directly and immediately to video brightness, with a 30% floor: room 100% → video 100%, room 30% → video 30%, and room below 30% → video 30%. Adjust the floor with `--min-brightness` if needed.
-- If no person is confirmed for `--absence-seconds`, the clip image fades to black.
-- If all visible faces keep both eyes closed for `--sleep-seconds`, the clip image fades to black.
+- Without Firebase control, confirmed audience presence maps measured room brightness directly and immediately to video brightness, with a 30% floor: room 100% → video 100%, room 30% → video 30%, and room below 30% → video 30%. Adjust the floor with `--min-brightness` if needed.
+- Without Firebase control, no confirmed person for `--absence-seconds` or sustained eye closure for `--sleep-seconds` fades the clip to black. With Firebase configured, Firebase power is the master control and `power: true` overrides those camera cutoffs.
 - Detection and brightness are estimates from the webcam image. Keep the camera aimed at viewers and out of direct light.
 
 The included OpenCV Zoo person detector helper and model have their license in `models/person_detection_mediapipe/LICENSE`. Face and open-eye detection use the included OpenCV Haar cascade files. The sleep signal is an estimate: when a face is visible but the eye detector sees no open eyes continuously for the configured timer, the video fades to black. This can also happen if the face is turned, obscured, or poorly lit, so keep the webcam close and aimed at the audience.
