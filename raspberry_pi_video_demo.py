@@ -27,7 +27,7 @@ def arguments():
     parser.add_argument("video", type=Path, help="video clip to play")
     parser.add_argument("--camera", type=int, default=0, help="USB room-monitor camera index")
     parser.add_argument("--loop", action="store_true", help="loop the clip")
-    parser.add_argument("--min-brightness", type=float, default=0.25,
+    parser.add_argument("--min-brightness", type=float, default=0.30,
                         help="minimum video brightness while audience is present")
     parser.add_argument("--sleep-seconds", type=float, default=60.0,
                         help="all visible faces' eyes closed for this long dims to black")
@@ -260,9 +260,10 @@ def main() -> int:
                     target_brightness = 0.0
                     mode = "SLEEP: DIM TO BLACK" if asleep else "ABSENT: DIM TO BLACK"
                 elif present:
-                    target_brightness = args.min_brightness + (
-                        smooth_room_brightness / 100.0
-                    ) * (1.0 - args.min_brightness)
+                    target_brightness = max(
+                        args.min_brightness,
+                        min(1.0, smooth_room_brightness / 100.0),
+                    )
                     mode = "PRESENT: ROOM-BASED BRIGHTNESS"
                 else:
                     target_brightness = shown_brightness

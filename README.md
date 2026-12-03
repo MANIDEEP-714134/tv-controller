@@ -55,7 +55,7 @@ Use `--camera 1` if the webcam is camera index 1. Add `--windowed` to avoid full
 
 ## Behavior
 
-- Confirmed audience presence maps measured room brightness to video brightness. The default range is 25% to 100%; adjust the lower end with `--min-brightness`.
+- Confirmed audience presence maps measured room brightness directly to video brightness, with a 30% floor: room 100% → video 100%, room 30% → video 30%, and room below 30% → video 30%. Adjust the floor with `--min-brightness` if needed.
 - If no person is confirmed for `--absence-seconds`, the clip image fades to black.
 - If all visible faces keep both eyes closed for `--sleep-seconds`, the clip image fades to black.
 - Detection and brightness are estimates from the webcam image. Keep the camera aimed at viewers and out of direct light.
