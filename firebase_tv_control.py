@@ -41,6 +41,7 @@ class FirebaseTvControl:
         self._schedule_signature = None
         self._schedule_event = None
         self._manual_override = None
+        self._schedule_write_error = None
 
     @property
     def power(self) -> bool:
@@ -59,6 +60,19 @@ class FirebaseTvControl:
         request = Request(url, headers={"Accept": "application/json"})
         with urlopen(request, timeout=5) as response:
             return json.loads(response.read().decode("utf-8"))
+
+    def _write_power(self, power: bool) -> None:
+        url = f"{self.database_url}/tvControl/power.json"
+        if self.auth_token:
+            url += "?" + urlencode({"auth": self.auth_token})
+        request = Request(
+            url,
+            data=json.dumps(power).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="PUT",
+        )
+        with urlopen(request, timeout=5) as response:
+            response.read()
 
     @staticmethod
     def _scheduled_power(schedule, manual_power: bool):
@@ -139,6 +153,20 @@ class FirebaseTvControl:
         else:
             if schedule_advanced:
                 self._manual_override = None
+                if manual_power != schedule_power:
+                    try:
+                        self._write_power(schedule_power)
+                        manual_power = schedule_power
+                        self._schedule_write_error = None
+                    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+                        message = str(exc)
+                        if message != self._schedule_write_error:
+                            print(
+                                "Could not sync schedule to tvControl/power; "
+                                f"Firebase must allow writes: {message}",
+                                flush=True,
+                            )
+                            self._schedule_write_error = message
             elif manual_changed:
                 self._manual_override = manual_power
             if self._manual_override is not None:
