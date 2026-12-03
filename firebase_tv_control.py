@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import threading
 from urllib.error import HTTPError, URLError
@@ -13,10 +14,20 @@ from urllib.request import Request, urlopen
 class FirebaseTvControl:
     def __init__(self, config_path: Path, poll_seconds: float = 5.0):
         config = json.loads(config_path.read_text(encoding="utf-8"))
-        self.database_url = str(config["database_url"]).rstrip("/")
+        private_path = config_path.with_name("firebase_config.private.json")
+        private = (
+            json.loads(private_path.read_text(encoding="utf-8"))
+            if private_path.is_file() else {}
+        )
+        self.database_url = str(
+            private.get("database_url", config["database_url"])
+        ).rstrip("/")
         if not self.database_url.startswith("https://"):
             raise ValueError("Firebase database_url must start with https://")
-        self.auth_token = str(config.get("auth_token", "")).strip()
+        self.auth_token = str(
+            os.environ.get("FIREBASE_AUTH_TOKEN")
+            or private.get("auth_token", config.get("auth_token", ""))
+        ).strip()
         self.poll_seconds = max(2.0, float(config.get("poll_seconds", poll_seconds)))
         self._lock = threading.Lock()
         self._power = False

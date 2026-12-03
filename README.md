@@ -36,25 +36,23 @@ ls -l models/haarcascades/haarcascade_eye_tree_eyeglasses.xml
 
 ### Firebase TV control
 
-The app can read `tvControl/power` and `schedule` from Firebase Realtime Database. Copy the example config and put the exact database URL from the Firebase console in the local config file:
+The app can read `tvControl/power` and `schedule` from Firebase Realtime Database. `firebase_config.json` is included in Git with the database URL and no secret. If you already created an untracked `firebase_config.json` on the Pi, preserve it before pulling this update:
 
 ```bash
 cd ~/RaspberryPiRoomVideo
-cp firebase_config.example.json firebase_config.json
-nano firebase_config.json
+if [ -f firebase_config.json ]; then mv firebase_config.json firebase_config.private.json; fi
+git pull origin main
 ```
 
-Example config:
+The database URL is already set in `firebase_config.json`. If Firebase requires authentication, put the token in the ignored local-only `firebase_config.private.json`:
 
 ```json
 {
-  "database_url": "https://YOUR-PROJECT-default-rtdb.firebaseio.com",
-  "auth_token": "",
-  "poll_seconds": 5
+  "auth_token": "YOUR_FIREBASE_ID_TOKEN"
 }
 ```
 
-Use the database URL shown in your Firebase Realtime Database console; regional databases may have a different hostname. `auth_token` can stay empty only if the database rules allow reads at `tvControl` and `schedule`. Otherwise, put an authorized Firebase ID token there. Keep `firebase_config.json` private; it is ignored by Git. The Pi polls the values every 5 seconds. `tvControl/power` turns the video display on or off; scheduled `on`/`off` entries use the Pi's local time and repeat daily. When a valid schedule exists, its most recent scheduled action determines power; without one, `tvControl/power` is used. Firebase ON overrides the camera's absence/sleep cutoff while room brightness still adjusts the video. OFF pauses the clip and shows a black screen; it does not electrically power down the display panel.
+`firebase_config.private.json` is ignored by Git. Do not put tokens or service-account keys in the committed config. If the database rules allow reads at `tvControl` and `schedule`, no token is needed. The Pi polls the values every 5 seconds. `tvControl/power` turns the video display on or off; scheduled `on`/`off` entries use the Pi's local time and repeat daily. When a valid schedule exists, its most recent scheduled action determines power; without one, `tvControl/power` is used. Firebase ON overrides the camera's absence/sleep cutoff while room brightness still adjusts the video. OFF pauses the clip and shows a black screen; it does not electrically power down the display panel.
 
 If Firebase returns `Permission denied`, the database rules/token do not permit a read. Do not put a service-account private key or database secret in this file or in Git.
 

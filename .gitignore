@@ -7,4 +7,4 @@ __pycache__/
 *.avi
 *.mov
 *.log
-firebase_config.json
+firebase_config.private.json
