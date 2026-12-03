@@ -269,8 +269,9 @@ def main() -> int:
                     target_brightness = shown_brightness
                     mode = "WAITING FOR PRESENCE"
 
-                # Ease brightness changes so the video does not jump abruptly.
-                shown_brightness += 0.12 * (target_brightness - shown_brightness)
+                # Apply the mapped level immediately so the displayed value
+                # matches the room-brightness mapping without transition lag.
+                shown_brightness = target_brightness
 
                 if now - last_log >= args.log_interval:
                     if asleep:
