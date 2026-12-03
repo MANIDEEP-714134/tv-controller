@@ -32,6 +32,10 @@ def arguments():
     parser.add_argument("--loop", action="store_true", help="loop the clip")
     parser.add_argument("--min-brightness", type=float, default=0.30,
                         help="minimum video brightness while audience is present")
+    parser.add_argument("--video-gamma", type=float, default=0.75,
+                        help="video gamma below 1 brightens midtones")
+    parser.add_argument("--video-contrast", type=float, default=1.20,
+                        help="video contrast multiplier above 1 increases contrast")
     parser.add_argument("--sleep-seconds", type=float, default=60.0,
                         help="all visible faces' eyes closed for this long dims to black")
     parser.add_argument("--absence-seconds", type=float, default=60.0,
@@ -94,6 +98,8 @@ def main() -> int:
         raise SystemExit(f"Video file not found: {args.video}")
     if not 0.0 <= args.min_brightness <= 1.0:
         raise SystemExit("--min-brightness must be between 0 and 1")
+    if args.video_gamma <= 0 or args.video_contrast <= 0:
+        raise SystemExit("--video-gamma and --video-contrast must be greater than zero")
     if ((args.display_width is not None and args.display_width < 160)
             or (args.display_height is not None and args.display_height < 160)):
         raise SystemExit("Display width and height must each be at least 160 pixels")
@@ -161,6 +167,11 @@ def main() -> int:
     display_width = args.display_width or detected_width
     display_height = args.display_height or detected_height
     print(f"Fullscreen video canvas: {display_width}x{display_height}", flush=True)
+    lut_input = np.arange(256, dtype=np.float32) / 255.0
+    lut_gamma = np.power(lut_input, args.video_gamma) * 255.0
+    video_lut = np.clip(
+        (lut_gamma - 127.5) * args.video_contrast + 127.5, 0, 255
+    ).astype(np.uint8)
 
     hits = deque()
     absence_started = time.monotonic()
@@ -390,6 +401,7 @@ def main() -> int:
                 video_frame, (fitted_width, fitted_height),
                 interpolation=cv2.INTER_AREA if fit_scale < 1 else cv2.INTER_LINEAR,
             )
+            fitted_video = cv2.LUT(fitted_video, video_lut)
             fitted_video = cv2.convertScaleAbs(
                 fitted_video, alpha=shown_brightness, beta=0
             )
