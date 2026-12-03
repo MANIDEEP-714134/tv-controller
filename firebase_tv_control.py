@@ -32,6 +32,8 @@ class FirebaseTvControl:
         self._lock = threading.Lock()
         self._power = False
         self._source = "waiting for Firebase"
+        self._brightness_mode = "auto"
+        self._manual_brightness = 100.0
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._poll_loop, daemon=True)
         self._last_error = None
@@ -52,6 +54,16 @@ class FirebaseTvControl:
     def source(self) -> str:
         with self._lock:
             return self._source
+
+    @property
+    def brightness_mode(self) -> str:
+        with self._lock:
+            return self._brightness_mode
+
+    @property
+    def manual_brightness(self) -> float:
+        with self._lock:
+            return self._manual_brightness
 
     def _get(self, node: str):
         url = f"{self.database_url}/{node}.json"
@@ -126,6 +138,14 @@ class FirebaseTvControl:
         if not isinstance(power_data, dict) or not isinstance(power_data.get("power"), bool):
             raise ValueError("Firebase tvControl/power must be true or false")
         manual_power = power_data["power"]
+        brightness_mode = str(power_data.get("brightnessMode", "auto")).strip().lower()
+        if brightness_mode not in ("auto", "manual"):
+            brightness_mode = "auto"
+        try:
+            manual_brightness = float(power_data.get("brightness", 100))
+        except (TypeError, ValueError):
+            manual_brightness = 100.0
+        manual_brightness = max(0.0, min(100.0, manual_brightness))
         try:
             schedule = self._get("schedule")
             self._schedule_error = None
@@ -177,11 +197,22 @@ class FirebaseTvControl:
         self._schedule_signature = signature
         self._schedule_event = event_key
         with self._lock:
-            changed = power != self._power
+            changed = (
+                power != self._power
+                or brightness_mode != self._brightness_mode
+                or manual_brightness != self._manual_brightness
+            )
             self._power = power
             self._source = source
+            self._brightness_mode = brightness_mode
+            self._manual_brightness = manual_brightness
         if changed or self._last_error or not self._has_success:
-            print(f"Firebase TV power: {'ON' if power else 'OFF'} ({source})", flush=True)
+            print(
+                f"Firebase TV power: {'ON' if power else 'OFF'} ({source}) | "
+                f"Brightness: {brightness_mode} "
+                f"({manual_brightness:.0f}% manual value)",
+                flush=True,
+            )
         self._last_error = None
         self._has_success = True
 

@@ -297,6 +297,11 @@ def main() -> int:
                         firebase_control.source if firebase_control is not None
                         else "local auto mode"
                     ),
+                    "brightness_mode": (
+                        firebase_control.brightness_mode
+                        if firebase_control is not None else "auto"
+                    ),
+                    "video_brightness": round(shown_brightness * 100),
                     "people": len(people),
                     "faces": len(faces),
                     "presence": hud_presence,
@@ -309,11 +314,15 @@ def main() -> int:
                 )
 
                 if firebase_control is not None and firebase_power:
-                    target_brightness = max(
-                        args.min_brightness,
-                        min(1.0, smooth_room_brightness / 100.0),
-                    )
-                    mode = "FIREBASE: TV ON"
+                    if firebase_control.brightness_mode == "manual":
+                        target_brightness = firebase_control.manual_brightness / 100.0
+                        mode = "FIREBASE: MANUAL BRIGHTNESS"
+                    else:
+                        target_brightness = max(
+                            args.min_brightness,
+                            min(1.0, smooth_room_brightness / 100.0),
+                        )
+                        mode = "FIREBASE: AUTO BRIGHTNESS"
                 elif firebase_control is not None:
                     target_brightness = 0.0
                     mode = "FIREBASE: TV OFF"
