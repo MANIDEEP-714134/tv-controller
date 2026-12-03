@@ -191,6 +191,7 @@ def main() -> int:
             firebase_power = (
                 firebase_control.power if firebase_control is not None else True
             )
+            camera_cutoff = False
             if not paused and (firebase_power or video_frame is None):
                 ok, video_frame = video.read()
                 if not ok and args.loop:
@@ -312,8 +313,15 @@ def main() -> int:
                     absence_started is not None
                     and now - absence_started >= args.absence_seconds
                 )
+                camera_cutoff = asleep or absent
 
-                if firebase_control is not None and firebase_power:
+                if firebase_control is not None and not firebase_power:
+                    target_brightness = 0.0
+                    mode = "FIREBASE: TV OFF"
+                elif camera_cutoff:
+                    target_brightness = 0.0
+                    mode = "SLEEP: DIM TO BLACK" if asleep else "ABSENT: DIM TO BLACK"
+                elif firebase_control is not None:
                     if firebase_control.brightness_mode == "manual":
                         target_brightness = firebase_control.manual_brightness / 100.0
                         mode = "FIREBASE: MANUAL BRIGHTNESS"
@@ -323,12 +331,6 @@ def main() -> int:
                             min(1.0, smooth_room_brightness / 100.0),
                         )
                         mode = "FIREBASE: AUTO BRIGHTNESS"
-                elif firebase_control is not None:
-                    target_brightness = 0.0
-                    mode = "FIREBASE: TV OFF"
-                elif asleep or absent:
-                    target_brightness = 0.0
-                    mode = "SLEEP: DIM TO BLACK" if asleep else "ABSENT: DIM TO BLACK"
                 elif present:
                     target_brightness = max(
                         args.min_brightness,
@@ -418,7 +420,10 @@ def main() -> int:
                     offset_x:offset_x + fitted_width,
                 ] = fitted_video
 
-            output = canvas if firebase_power else np.zeros_like(canvas)
+            output = (
+                canvas if firebase_power and not camera_cutoff
+                else np.zeros_like(canvas)
+            )
             cv2.imshow(window_name, output)
 
             key = cv2.waitKey(1 if not paused else 30) & 0xFF
