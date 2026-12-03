@@ -50,6 +50,9 @@ def arguments():
                         help="fullscreen canvas width for the 3.5-inch display")
     parser.add_argument("--display-height", type=int, default=480,
                         help="fullscreen canvas height for the 3.5-inch display")
+    parser.add_argument("--video-fit", choices=("cover", "contain", "stretch"),
+                        default="cover",
+                        help="cover fills the screen, contain adds bars, stretch changes aspect ratio")
     parser.add_argument("--web-host", default="0.0.0.0",
                         help="address for the camera preview web server")
     parser.add_argument("--web-port", type=int, default=8000,
@@ -309,12 +312,26 @@ def main() -> int:
                 (args.display_height, args.display_width, 3), dtype=np.uint8
             )
             video_height, video_width = video_frame.shape[:2]
-            fit_scale = min(
-                args.display_width / video_width,
-                args.display_height / video_height,
-            )
-            fitted_width = max(1, int(video_width * fit_scale))
-            fitted_height = max(1, int(video_height * fit_scale))
+            if args.video_fit == "stretch":
+                fit_scale = min(
+                    args.display_width / video_width,
+                    args.display_height / video_height,
+                )
+                fitted_width, fitted_height = args.display_width, args.display_height
+            else:
+                scale_fn = max if args.video_fit == "cover" else min
+                fit_scale = scale_fn(
+                    args.display_width / video_width,
+                    args.display_height / video_height,
+                )
+                fitted_width = max(
+                    1, int(round(video_width * fit_scale)),
+                    args.display_width if args.video_fit == "cover" else 1,
+                )
+                fitted_height = max(
+                    1, int(round(video_height * fit_scale)),
+                    args.display_height if args.video_fit == "cover" else 1,
+                )
             fitted_video = cv2.resize(
                 video_frame, (fitted_width, fitted_height),
                 interpolation=cv2.INTER_AREA if fit_scale < 1 else cv2.INTER_LINEAR,
@@ -322,12 +339,21 @@ def main() -> int:
             fitted_video = cv2.convertScaleAbs(
                 fitted_video, alpha=shown_brightness, beta=0
             )
-            offset_x = (args.display_width - fitted_width) // 2
-            offset_y = (args.display_height - fitted_height) // 2
-            canvas[
-                offset_y:offset_y + fitted_height,
-                offset_x:offset_x + fitted_width,
-            ] = fitted_video
+            if args.video_fit == "cover":
+                crop_x = (fitted_width - args.display_width) // 2
+                crop_y = (fitted_height - args.display_height) // 2
+                fitted_video = fitted_video[
+                    crop_y:crop_y + args.display_height,
+                    crop_x:crop_x + args.display_width,
+                ]
+                canvas[:, :] = fitted_video
+            else:
+                offset_x = (args.display_width - fitted_width) // 2
+                offset_y = (args.display_height - fitted_height) // 2
+                canvas[
+                    offset_y:offset_y + fitted_height,
+                    offset_x:offset_x + fitted_width,
+                ] = fitted_video
 
             room_score = smooth_room_brightness or 0.0
             font_scale = max(0.55, min(0.85, args.display_width / 400.0))
@@ -340,9 +366,9 @@ def main() -> int:
                 f"SLEEP: {hud_sleep}",
             ]
             panel_height = 12 + line_gap * len(hud_lines)
-            cv2.rectangle(
-                canvas, (0, 0), (args.display_width, panel_height), (0, 0, 0), -1
-            )
+            panel_height = min(panel_height, args.display_height)
+            panel = canvas[:panel_height, :]
+            cv2.addWeighted(panel, 0.38, np.zeros_like(panel), 0.62, 0, panel)
             for line_index, line in enumerate(hud_lines):
                 text_scale = font_scale
                 (text_width, _), _ = cv2.getTextSize(
