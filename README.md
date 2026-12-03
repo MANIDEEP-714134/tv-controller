@@ -9,6 +9,8 @@ This program plays a local video on the Pi display and composites a black dimmin
 - USB webcam aimed at the audience.
 - A video clip. The repository includes `demo.mp4` for a first run; you can also supply your own local clip.
 
+The included demo is stored with Git LFS because of its size. It is 1280×720 H.264; despite the filename's 8K wording, the file itself is 720p.
+
 The included detector uses OpenCV only so it can run on the Raspberry Pi 3's CPU. A 64-bit Raspberry Pi OS desktop is required by the included installation script.
 
 ## Install on the Pi
@@ -66,6 +68,17 @@ cd ~/RaspberryPiRoomVideo
 To use another clip, pass its path and options, for example `./run_demo.sh ~/my-video.mp4 --camera 0 --loop`.
 
 The video opens fullscreen on the active display resolution with no on-screen status text. By default, it fills the screen and is cropped to fit while preserving its aspect ratio; use `--video-fit contain` to show the full frame with bars, or `--video-fit stretch` to fill without cropping (the image may look distorted). If screen-size detection is unavailable, the program uses 480×320; override this with `--display-width` and `--display-height`. The program also starts a camera preview webpage on port 8000, with live person and face boxes plus detection status. Open the printed webpage address on a phone or computer connected to the same Wi-Fi as the Pi. If needed, find the Pi's address with `hostname -I` and visit `http://PI_IP:8000/` (replace `PI_IP` with the address shown). Press **Q** or **Esc** in the video window to quit; press **Space** to pause or resume. Console logs show room brightness, person and face counts, presence, sleep status, and displayed video brightness.
+
+For an existing Pi clone, install Git LFS and download the updated demo after pulling:
+
+```bash
+cd ~/RaspberryPiRoomVideo
+git pull origin main
+sudo apt update
+sudo apt install -y git-lfs
+git lfs install
+git lfs pull
+```
 
 For a short demonstration run, use shorter timers:
 

@@ -11,7 +11,9 @@ if [[ "$(uname -m)" != "aarch64" ]]; then
 fi
 
 sudo apt update
-sudo apt install -y python3-venv libgl1 libglib2.0-0
+sudo apt install -y python3-venv libgl1 libglib2.0-0 git-lfs
+git lfs install
+git lfs pull
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
 .venv/bin/python -m pip install -r requirements.txt
