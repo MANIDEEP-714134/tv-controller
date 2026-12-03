@@ -4,7 +4,9 @@ from __future__ import annotations
 import argparse
 from collections import deque
 from pathlib import Path
+import re
 import sys
+import subprocess
 import time
 
 import cv2
@@ -46,10 +48,10 @@ def arguments():
                         help="use a normal window instead of fullscreen")
     parser.add_argument("--sensor-max-width", type=int, default=320,
                         help="camera analysis width; keep small for Raspberry Pi 3")
-    parser.add_argument("--display-width", type=int, default=320,
-                        help="fullscreen canvas width for the 3.5-inch display")
-    parser.add_argument("--display-height", type=int, default=480,
-                        help="fullscreen canvas height for the 3.5-inch display")
+    parser.add_argument("--display-width", type=int, default=None,
+                        help="override detected fullscreen display width")
+    parser.add_argument("--display-height", type=int, default=None,
+                        help="override detected fullscreen display height")
     parser.add_argument("--video-fit", choices=("cover", "contain", "stretch"),
                         default="cover",
                         help="cover fills the screen, contain adds bars, stretch changes aspect ratio")
@@ -65,6 +67,21 @@ def room_brightness(frame: object) -> float:
     return float(gray.mean() * 100.0 / 255.0)
 
 
+def detect_display_size() -> tuple[int, int]:
+    """Read the active X11 screen size, with the common Pi panel as fallback."""
+    try:
+        result = subprocess.run(
+            ["xrandr", "--current"], capture_output=True, text=True,
+            timeout=2, check=False,
+        )
+        match = re.search(r"current\s+(\d+)\s+x\s+(\d+)", result.stdout)
+        if match:
+            return int(match.group(1)), int(match.group(2))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return 480, 320
+
+
 def main() -> int:
     args = arguments()
     if args.log_interval <= 0:
@@ -73,7 +90,8 @@ def main() -> int:
         raise SystemExit(f"Video file not found: {args.video}")
     if not 0.0 <= args.min_brightness <= 1.0:
         raise SystemExit("--min-brightness must be between 0 and 1")
-    if args.display_width < 160 or args.display_height < 160:
+    if ((args.display_width is not None and args.display_width < 160)
+            or (args.display_height is not None and args.display_height < 160)):
         raise SystemExit("Display width and height must each be at least 160 pixels")
     if args.sleep_seconds <= 0 or args.absence_seconds <= 0:
         raise SystemExit("Sleep and absence durations must be positive")
@@ -123,6 +141,10 @@ def main() -> int:
 
     web_preview = CameraWebPreview(args.web_host, args.web_port)
     print(f"Camera preview webpage: {web_preview.start()}", flush=True)
+    detected_width, detected_height = detect_display_size()
+    display_width = args.display_width or detected_width
+    display_height = args.display_height or detected_height
+    print(f"Fullscreen video canvas: {display_width}x{display_height}", flush=True)
 
     hits = deque()
     absence_started = time.monotonic()
@@ -308,29 +330,27 @@ def main() -> int:
             # Fit the clip into a canvas matching the Pi's portrait display.
             # Keeping the HUD on this canvas places it in the screen corner,
             # even when the video itself is letterboxed.
-            canvas = np.zeros(
-                (args.display_height, args.display_width, 3), dtype=np.uint8
-            )
+            canvas = np.zeros((display_height, display_width, 3), dtype=np.uint8)
             video_height, video_width = video_frame.shape[:2]
             if args.video_fit == "stretch":
                 fit_scale = min(
-                    args.display_width / video_width,
-                    args.display_height / video_height,
+                    display_width / video_width,
+                    display_height / video_height,
                 )
-                fitted_width, fitted_height = args.display_width, args.display_height
+                fitted_width, fitted_height = display_width, display_height
             else:
                 scale_fn = max if args.video_fit == "cover" else min
                 fit_scale = scale_fn(
-                    args.display_width / video_width,
-                    args.display_height / video_height,
+                    display_width / video_width,
+                    display_height / video_height,
                 )
                 fitted_width = max(
                     1, int(round(video_width * fit_scale)),
-                    args.display_width if args.video_fit == "cover" else 1,
+                    display_width if args.video_fit == "cover" else 1,
                 )
                 fitted_height = max(
                     1, int(round(video_height * fit_scale)),
-                    args.display_height if args.video_fit == "cover" else 1,
+                    display_height if args.video_fit == "cover" else 1,
                 )
             fitted_video = cv2.resize(
                 video_frame, (fitted_width, fitted_height),
@@ -340,55 +360,21 @@ def main() -> int:
                 fitted_video, alpha=shown_brightness, beta=0
             )
             if args.video_fit == "cover":
-                crop_x = (fitted_width - args.display_width) // 2
-                crop_y = (fitted_height - args.display_height) // 2
+                crop_x = (fitted_width - display_width) // 2
+                crop_y = (fitted_height - display_height) // 2
                 fitted_video = fitted_video[
-                    crop_y:crop_y + args.display_height,
-                    crop_x:crop_x + args.display_width,
+                    crop_y:crop_y + display_height,
+                    crop_x:crop_x + display_width,
                 ]
                 canvas[:, :] = fitted_video
             else:
-                offset_x = (args.display_width - fitted_width) // 2
-                offset_y = (args.display_height - fitted_height) // 2
+                offset_x = (display_width - fitted_width) // 2
+                offset_y = (display_height - fitted_height) // 2
                 canvas[
                     offset_y:offset_y + fitted_height,
                     offset_x:offset_x + fitted_width,
                 ] = fitted_video
 
-            room_score = smooth_room_brightness or 0.0
-            font_scale = max(0.55, min(0.85, args.display_width / 400.0))
-            line_gap = max(28, int(font_scale * 39))
-            hud_lines = [
-                f"ROOM: {room_score:.0f}%",
-                f"PRESENCE: {hud_presence}",
-                f"PEOPLE: {hud_people}  FACES: {hud_faces}",
-                f"VIDEO: {shown_brightness * 100:.0f}%",
-                f"SLEEP: {hud_sleep}",
-            ]
-            panel_height = 12 + line_gap * len(hud_lines)
-            panel_height = min(panel_height, args.display_height)
-            panel = canvas[:panel_height, :]
-            cv2.addWeighted(panel, 0.38, np.zeros_like(panel), 0.62, 0, panel)
-            for line_index, line in enumerate(hud_lines):
-                text_scale = font_scale
-                (text_width, _), _ = cv2.getTextSize(
-                    line, cv2.FONT_HERSHEY_SIMPLEX, text_scale, 2
-                )
-                while text_width > args.display_width - 16 and text_scale > 0.4:
-                    text_scale -= 0.05
-                    (text_width, _), _ = cv2.getTextSize(
-                        line, cv2.FONT_HERSHEY_SIMPLEX, text_scale, 2
-                    )
-                cv2.putText(
-                    canvas,
-                    line,
-                    (8, 8 + line_gap * (line_index + 1) - 5),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    text_scale,
-                    (255, 255, 255),
-                    2,
-                    cv2.LINE_AA,
-                )
             output = canvas
             cv2.imshow(window_name, output)
 
