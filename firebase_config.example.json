@@ -1,5 +1,5 @@
 {
-  "database_url": "https://YOUR-DATABASE-URL",
+  "database_url": "https://bbox-651e8-default-rtdb.asia-southeast1.firebasedatabase.app",
   "auth_token": "",
   "poll_seconds": 5
 }
