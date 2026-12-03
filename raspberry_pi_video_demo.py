@@ -293,6 +293,10 @@ def main() -> int:
                 web_preview.update(camera_preview, {
                     "camera": "online",
                     "tv_power": firebase_power,
+                    "tv_power_source": (
+                        firebase_control.source if firebase_control is not None
+                        else "local auto mode"
+                    ),
                     "people": len(people),
                     "faces": len(faces),
                     "presence": hud_presence,

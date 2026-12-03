@@ -35,7 +35,7 @@ img{display:block;width:100%;height:auto;max-height:75vh;object-fit:contain;back
 <div id="status">Connecting to camera…</div><img src="/camera.mjpg" alt="Live camera preview">
 <p class="hint">Keep this page open while the Raspberry Pi demo is running.</p>
 <script>async function refresh(){try{let r=await fetch('/status.json',{cache:'no-store'});let s=await r.json();
-document.getElementById('status').innerHTML=`Camera: <b>${s.camera}</b> &nbsp; TV: <b>${s.tv_power ? 'ON' : 'OFF'}</b><br>People: <b>${s.people}</b> &nbsp; Faces: <b>${s.faces}</b><br>Presence: <b>${s.presence}</b> &nbsp; Sleep: <b>${s.sleep}</b><br>Room brightness: <b>${s.room_brightness}%</b>`;
+document.getElementById('status').innerHTML=`Camera: <b>${s.camera}</b> &nbsp; TV: <b>${s.tv_power ? 'ON' : 'OFF'}</b> (${s.tv_power_source})<br>People: <b>${s.people}</b> &nbsp; Faces: <b>${s.faces}</b><br>Presence: <b>${s.presence}</b> &nbsp; Sleep: <b>${s.sleep}</b><br>Room brightness: <b>${s.room_brightness}%</b>`;
 }catch(e){document.getElementById('status').textContent='Waiting for Raspberry Pi camera…';}}
 refresh();setInterval(refresh,1000);</script></main></body></html>""".encode("utf-8")
                     self.send_response(200)

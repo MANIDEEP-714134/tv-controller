@@ -1,7 +1,7 @@
 """Read the Pi's TV power and optional daily schedule from Firebase RTDB."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -37,6 +37,10 @@ class FirebaseTvControl:
         self._last_error = None
         self._has_success = False
         self._schedule_error = None
+        self._last_manual_power = None
+        self._schedule_signature = None
+        self._schedule_event = None
+        self._manual_override = None
 
     @property
     def power(self) -> bool:
@@ -57,7 +61,7 @@ class FirebaseTvControl:
             return json.loads(response.read().decode("utf-8"))
 
     @staticmethod
-    def _scheduled_power(schedule, manual_power: bool) -> tuple[bool, str]:
+    def _scheduled_power(schedule, manual_power: bool):
         if isinstance(schedule, dict):
             entries = list(schedule.values())
         elif isinstance(schedule, list):
@@ -80,15 +84,28 @@ class FirebaseTvControl:
             minute = parsed_time.hour * 60 + parsed_time.minute
             parsed.append((minute, action))
 
-        if not parsed:
-            return manual_power, "tvControl/power"
-
         parsed.sort()
+        signature = tuple(parsed)
+        if not parsed:
+            return manual_power, "tvControl/power", None, signature
+
         now = datetime.now().astimezone()
-        now_minute = now.hour * 60 + now.minute
-        previous_events = [event for event in parsed if event[0] <= now_minute]
-        minute, action = previous_events[-1] if previous_events else parsed[-1]
-        return action == "on", f"schedule {action} at {minute // 60:02d}:{minute % 60:02d}"
+        occurrences = []
+        for minute, action in parsed:
+            occurrence = now.replace(
+                hour=minute // 60, minute=minute % 60, second=0, microsecond=0
+            )
+            if occurrence > now:
+                occurrence -= timedelta(days=1)
+            occurrences.append((occurrence, minute, action))
+        occurrence, minute, action = max(occurrences)
+        event_key = (occurrence.date().isoformat(), minute, action)
+        return (
+            action == "on",
+            f"schedule {action} at {minute // 60:02d}:{minute % 60:02d}",
+            event_key,
+            signature,
+        )
 
     def _poll_once(self) -> None:
         power_data = self._get("tvControl")
@@ -105,7 +122,32 @@ class FirebaseTvControl:
                 print(f"Firebase schedule unavailable; using tvControl/power: {message}",
                       flush=True)
                 self._schedule_error = message
-        power, source = self._scheduled_power(schedule, manual_power)
+        schedule_power, schedule_source, event_key, signature = (
+            self._scheduled_power(schedule, manual_power)
+        )
+        manual_changed = (
+            self._last_manual_power is not None
+            and manual_power != self._last_manual_power
+        )
+        schedule_advanced = (
+            signature != self._schedule_signature
+            or event_key != self._schedule_event
+        )
+        if event_key is None:
+            self._manual_override = None
+            power, source = manual_power, "tvControl/power"
+        else:
+            if schedule_advanced:
+                self._manual_override = None
+            elif manual_changed:
+                self._manual_override = manual_power
+            if self._manual_override is not None:
+                power, source = self._manual_override, "manual override"
+            else:
+                power, source = schedule_power, schedule_source
+        self._last_manual_power = manual_power
+        self._schedule_signature = signature
+        self._schedule_event = event_key
         with self._lock:
             changed = power != self._power
             self._power = power
