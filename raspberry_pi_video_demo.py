@@ -19,6 +19,7 @@ FACE_CASCADE_PATH = MODEL_DIR / "haarcascades" / "haarcascade_frontalface_defaul
 EYE_CASCADE_PATH = MODEL_DIR / "haarcascades" / "haarcascade_eye_tree_eyeglasses.xml"
 sys.path.insert(0, str(PERSON_MODEL_DIR))
 from mp_persondet import MPPersonDet
+from camera_web_preview import CameraWebPreview
 
 
 def arguments():
@@ -49,6 +50,10 @@ def arguments():
                         help="fullscreen canvas width for the 3.5-inch display")
     parser.add_argument("--display-height", type=int, default=480,
                         help="fullscreen canvas height for the 3.5-inch display")
+    parser.add_argument("--web-host", default="0.0.0.0",
+                        help="address for the camera preview web server")
+    parser.add_argument("--web-port", type=int, default=8000,
+                        help="port for the camera preview web server")
     return parser.parse_args()
 
 
@@ -113,6 +118,9 @@ def main() -> int:
     if face_cascade.empty() or eye_cascade.empty():
         raise SystemExit("Could not load the included OpenCV face/eye cascades")
 
+    web_preview = CameraWebPreview(args.web_host, args.web_port)
+    print(f"Camera preview webpage: {web_preview.start()}", flush=True)
+
     hits = deque()
     absence_started = time.monotonic()
     all_closed_since = None
@@ -167,6 +175,28 @@ def main() -> int:
                 faces = face_cascade.detectMultiScale(
                     gray, scaleFactor=1.15, minNeighbors=5, minSize=(24, 24)
                 )
+                # Publish an annotated camera view for browser clients on the
+                # same network. Detector boxes are measured on the smaller
+                # analysis frame, so scale them back to the captured image.
+                camera_preview = camera_frame.copy()
+                sx = width / sensor.shape[1]
+                sy = height / sensor.shape[0]
+                for detection in people:
+                    x1, y1, x2, y2 = (int(float(v)) for v in detection[:4])
+                    x1, x2 = int(x1 * sx), int(x2 * sx)
+                    y1, y2 = int(y1 * sy), int(y2 * sy)
+                    cv2.rectangle(camera_preview, (x1, y1), (x2, y2), (0, 220, 0), 2)
+                    cv2.putText(camera_preview, "PERSON", (x1, max(20, y1 - 7)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 220, 0), 2,
+                                cv2.LINE_AA)
+                for x, y, face_width, face_height in faces:
+                    fx, fy = int(x * sx), int(y * sy)
+                    fw, fh = int(face_width * sx), int(face_height * sy)
+                    cv2.rectangle(camera_preview, (fx, fy), (fx + fw, fy + fh),
+                                  (255, 180, 0), 2)
+                    cv2.putText(camera_preview, "FACE", (fx, max(20, fy - 7)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 180, 0), 2,
+                                cv2.LINE_AA)
                 eyes_closed_flags = []
                 for x, y, face_width, face_height in faces:
                     eye_region = gray[
@@ -213,6 +243,14 @@ def main() -> int:
                     hud_sleep = f"EYES NOT SEEN {now - all_closed_since:.0f}s"
                 else:
                     hud_sleep = "OPEN / UNKNOWN"
+                web_preview.update(camera_preview, {
+                    "camera": "online",
+                    "people": len(people),
+                    "faces": len(faces),
+                    "presence": hud_presence,
+                    "sleep": hud_sleep,
+                    "room_brightness": round(smooth_room_brightness, 1),
+                })
                 absent = (
                     absence_started is not None
                     and now - absence_started >= args.absence_seconds
@@ -335,6 +373,7 @@ def main() -> int:
         camera.release()
         video.release()
         cv2.destroyAllWindows()
+        web_preview.close()
 
     return 0
 
